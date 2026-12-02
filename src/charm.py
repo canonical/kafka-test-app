@@ -12,6 +12,12 @@ import sys
 from time import time
 from typing import Optional
 
+from charmlibs.interfaces.tls_certificates import (
+    CertificateAvailableEvent,
+    CertificateRequestAttributes,
+    Mode,
+    TLSCertificatesRequiresV4,
+)
 from charms.data_platform_libs.v0.data_interfaces import (
     BootstrapServerChangedEvent,
     DatabaseCreatedEvent,
@@ -21,15 +27,8 @@ from charms.data_platform_libs.v0.data_interfaces import (
     TopicCreatedEvent,
 )
 from charms.data_platform_libs.v0.data_models import TypedCharmBase, get_relation_data_as
-from charms.tls_certificates_interface.v1.tls_certificates import (
-    CertificateAvailableEvent,
-    TLSCertificatesRequiresV1,
-    generate_csr,
-    generate_private_key,
-)
 from ops import main
 from ops.charm import ActionEvent, RelationBrokenEvent
-from ops.framework import EventBase
 from ops.model import ActiveStatus, BlockedStatus, StatusBase
 from pydantic import ValidationError
 
@@ -142,7 +141,12 @@ class KafkaAppCharm(TypedCharmBase[CharmConfig]):
         self.framework.observe(self.on.config_changed, self._on_config_changed)
 
         self.peer_relation = PeerRelation(self, name=PEER)
-        self.certificates = TLSCertificatesRequiresV1(self, CERTIFICATES)
+        self.certificates = TLSCertificatesRequiresV4(
+            charm=self,
+            relationship_name=CERTIFICATES,
+            certificate_requests=[self._get_certificate_request_attributes()],
+            mode=Mode.UNIT,
+        )
 
         self.kafka_cluster = KafkaRequires(
             self,
@@ -165,7 +169,6 @@ class KafkaAppCharm(TypedCharmBase[CharmConfig]):
             self.on[DATABASE].relation_broken, self._on_database_relation_broken
         )
 
-        self.framework.observe(self.on[CERTIFICATES].relation_joined, self._tls_relation_joined)
         self.framework.observe(
             self.certificates.on.certificate_available, self._on_certificate_available
         )
@@ -176,40 +179,26 @@ class KafkaAppCharm(TypedCharmBase[CharmConfig]):
         )
         self.framework.observe(getattr(self.on, "stop_process_action"), self._stop_process_action)
 
-    def _tls_relation_joined(self, event: EventBase) -> None:
-        """Handle the tls relation joined event."""
-        if not self.peer_relation.unit_data:
-            event.defer()
-            return
-
-        self.peer_relation.set_private_key(generate_private_key().decode("utf-8"))
-        self._request_certificate()
-
-    def _request_certificate(self):
-        """Request the certificate."""
-        if not self.peer_relation.unit_data:
-            return
-
-        private_key = self.peer_relation.unit_data.private_key
-        if not private_key:
-            return
-
-        csr = generate_csr(
-            private_key=private_key.encode("utf-8"),
-            subject=os.uname()[1],
-        ).strip()
-
-        self.certificates.request_certificate_creation(certificate_signing_request=csr)
+    def _get_certificate_request_attributes(self) -> CertificateRequestAttributes:
+        return CertificateRequestAttributes(common_name=f"{self.unit.name}-{self.model.uuid}")
 
     def _on_certificate_available(self, event: CertificateAvailableEvent) -> None:
         """Handle the on certificate available event."""
         if not self.peer_relation.unit_data:
             event.defer()
             return
-        assert self.peer_relation.unit_data.private_key
+
+        bundle, private_key = self.certificates.get_assigned_certificate(
+            certificate_request=self._get_certificate_request_attributes()
+        )
+        if bundle is None or private_key is None:
+            event.defer()
+            return
+
+        self.peer_relation.set_private_key(private_key.raw)
         self.write_file(content=self.peer_relation.unit_data.private_key, path=KEY_FILE_PATH)
-        self.write_file(content=event.certificate, path=CERT_FILE_PATH)
-        self.write_file(content=event.ca, path=CA_FILE_PATH)
+        self.write_file(content=bundle.certificate.raw, path=CERT_FILE_PATH)
+        self.write_file(content=bundle.ca.raw, path=CA_FILE_PATH)
 
     @staticmethod
     def write_file(content: str, path: str) -> None:
