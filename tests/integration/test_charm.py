@@ -7,6 +7,7 @@ import time
 
 import pytest
 from helpers import (
+    check_logs,
     fetch_action_get_credentials,
     fetch_action_start_process,
     fetch_action_stop_process,
@@ -110,6 +111,9 @@ async def test_producer_and_consumer_charms(ops_test: OpsTest):
     await ops_test.model.wait_for_idle(
         apps=[KAFKA, CONSUMER, PRODUCER], idle_period=60, status="active"
     )
+
+    await check_logs(ops_test, f"{PRODUCER}/0", "producer", "Message published to topic")
+    await check_logs(ops_test, f"{CONSUMER}/0", "consumer", "--consumer - Starting...")
 
     await ops_test.model.applications[KAFKA].remove_relation(
         f"{PRODUCER}:kafka-cluster", f"{KAFKA}:kafka-client"
@@ -228,12 +232,7 @@ async def test_producer_and_consumer_charms_with_actions(ops_test: OpsTest):
 async def test_tls(ops_test: OpsTest, kafka_version: int):
     tls_config = {"ca-common-name": "kafka"}
 
-    # FIXME (certs) Unpin revision once tls is fixed
-    await asyncio.gather(
-        ops_test.model.deploy(
-            TLS_NAME, channel="edge", config=tls_config, series="jammy", revision=163
-        ),
-    )
+    await ops_test.model.deploy(TLS_NAME, channel="1/stable", config=tls_config)
 
     await ops_test.model.wait_for_idle(apps=[KAFKA, TLS_NAME], timeout=1800, status="active")
     assert ops_test.model.applications[TLS_NAME].status == "active"
