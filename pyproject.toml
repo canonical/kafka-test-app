@@ -32,6 +32,7 @@ ops = ">=2.10.0"
 kazoo = ">=2.8.0"
 tenacity = ">=8.0.1"
 pure-sasl = ">=0.6.2"
+charmlibs-interfaces-tls-certificates = "^1.13.0"
 
 [tool.poetry.group.charm-libs.dependencies]
 # data_platform_libs/v0/data_interfaces.py

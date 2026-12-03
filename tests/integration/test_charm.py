@@ -232,12 +232,7 @@ async def test_producer_and_consumer_charms_with_actions(ops_test: OpsTest):
 async def test_tls(ops_test: OpsTest, kafka_version: int):
     tls_config = {"ca-common-name": "kafka"}
 
-    # FIXME (certs) Unpin revision once tls is fixed
-    await asyncio.gather(
-        ops_test.model.deploy(
-            TLS_NAME, channel="edge", config=tls_config, series="jammy", revision=163
-        ),
-    )
+    await ops_test.model.deploy(TLS_NAME, channel="1/stable", config=tls_config)
 
     await ops_test.model.wait_for_idle(apps=[KAFKA, TLS_NAME], timeout=1800, status="active")
     assert ops_test.model.applications[TLS_NAME].status == "active"
